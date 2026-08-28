@@ -385,11 +385,11 @@ void dc_loadstate(int index)
 	// so the restored machine matches the disc that produced the state.
 	if (index >= 0)
 	{
-		std::string sidecar = hostfs::getSavestatePath(index, false) + ".disc";
+		std::string sidecar = filename + ".disc";   // reuse the path the loader actually opened
 		hostfs::File *sf = hostfs::storage().openFile(sidecar.c_str(), "rb");
 		if (sf != nullptr) {
 			std::string body;
-			char buf[512];
+			char buf[512];   // chunk buffer; the sidecar is two short lines (index + path)
 			size_t n;
 			while ((n = sf->read(buf, 1, sizeof(buf))) > 0)
 				body.append(buf, n);

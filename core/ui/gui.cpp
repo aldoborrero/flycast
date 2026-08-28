@@ -634,7 +634,7 @@ static void gui_display_commands()
 		{
 			for (int i = 0; i < (int)emu.discList().size(); i++)
 			{
-				std::string disc_label = std::string(T("Disc")) + " " + std::to_string(i + 1);
+				std::string disc_label = strprintf(T("Disc %d"), i + 1);
 				if (i == emu.currentDisc())
 					disc_label += "  *";
 				if (IconButton(ICON_FA_COMPACT_DISC, disc_label, ScaledVec2(buttonWidth, 50)).realize())

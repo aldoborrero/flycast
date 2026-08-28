@@ -22,6 +22,7 @@
 #include "cfg/option.h"
 #include "hw/aica/aica_if.h"
 #include "imgread/common.h"
+#include "imgread/playlist.h"
 #include "hw/naomi/naomi_cart.h"
 #include "reios/reios.h"
 #include "hw/sh4/modules/mmu.h"
@@ -565,6 +566,16 @@ void Emulator::loadGame(const char *path, LoadProgress *progress)
 	try {
 		DEBUG_LOG(BOOT, "Loading game %s", path == nullptr ? "(nil)" : path);
 
+		discPaths.clear();
+		discIndex = 0;
+		if (path != nullptr && strlen(path) > 0 && get_file_extension(path) == "m3u")
+		{
+			discPaths = parseM3u(path);
+			if (discPaths.empty())
+				throw FlycastException(i18n::Ts("This media cannot be loaded"));
+			path = discPaths[0].c_str();	// boot disc 0 through the normal path
+		}
+
 		if (path != nullptr && strlen(path) > 0)
 		{
 			settings.content.path = path;
@@ -762,6 +773,8 @@ void Emulator::unloadGame()
 		config::Settings::instance().reset();
 		config::Settings::instance().load(false);
 		settings.content.reset();
+		discPaths.clear();
+		discIndex = 0;
 		settings.platform.system = DC_PLATFORM_DREAMCAST;
 		custom_texture.terminate();
 		state = Init;
@@ -1109,6 +1122,14 @@ void Emulator::insertGdrom(const std::string& path)
 		return;
 	gdr::insertDisk(path);
 	diskChange();
+}
+
+void Emulator::selectDisc(int i)
+{
+	if (i < 0 || i >= (int)discPaths.size())
+		return;
+	insertGdrom(discPaths[i]);
+	discIndex = i;
 }
 
 void Emulator::openGdrom()

@@ -94,3 +94,11 @@ TEST_F(M3uTest, ResolveRemountSkipsWhenIndexOutOfRange)
     std::vector<std::string> discs { "/r/d1.chd" };
     EXPECT_FALSE(resolveRemount(DiscRef{5, "/r/d2.chd"}, discs, 0).has_value());
 }
+
+TEST_F(M3uTest, SidecarRoundTripPreservesSpacesAndNegativeIndex)
+{
+    auto ref = decodeDiscSidecar(encodeDiscSidecar(-1, "/roms/My Game (Disc 2).chd"));
+    ASSERT_TRUE(ref.has_value());
+    EXPECT_EQ(-1, ref->index);
+    EXPECT_EQ("/roms/My Game (Disc 2).chd", ref->path);
+}

@@ -11,7 +11,7 @@
 // (.chd/.gdi/.cdi/.cue/.elf) are refused. Empty on unreadable/empty playlist.
 std::vector<std::string> parseM3u(const std::string& path);
 
-// A disc reference persisted alongside a savestate (implemented in a later task).
+// A disc reference persisted alongside a savestate.
 struct DiscRef {
     int index = 0;
     std::string path;

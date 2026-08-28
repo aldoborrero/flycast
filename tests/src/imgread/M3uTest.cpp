@@ -42,6 +42,13 @@ TEST_F(M3uTest, EmptyOrCommentsOnlyReturnsEmpty)
     EXPECT_TRUE(parseM3u(FLYCAST_TEST_FILES "/test_m3u/empty.m3u").empty());
 }
 
+TEST_F(M3uTest, DropsNonBootableExtension)
+{
+    std::vector<std::string> discs = parseM3u(FLYCAST_TEST_FILES "/test_m3u/extfilter.m3u");
+    ASSERT_EQ(1u, discs.size());
+    EXPECT_NE(std::string::npos, discs[0].find("disc1.chd"));
+}
+
 TEST_F(M3uTest, MissingFileReturnsEmpty)
 {
     EXPECT_TRUE(parseM3u(FLYCAST_TEST_FILES "/test_m3u/does_not_exist.m3u").empty());

@@ -629,6 +629,25 @@ static void gui_display_commands()
 				gui_setState(GuiState::Closed);
 			}
 		}
+		// Multi-disc playlist swap (only when a .m3u with >1 disc is loaded)
+		if (emu.discList().size() > 1)
+		{
+			for (int i = 0; i < (int)emu.discList().size(); i++)
+			{
+				std::string disc_label = std::string(T("Disc")) + " " + std::to_string(i + 1);
+				if (i == emu.currentDisc())
+					disc_label += "  *";
+				if (IconButton(ICON_FA_COMPACT_DISC, disc_label, ScaledVec2(buttonWidth, 50)).realize())
+				{
+					try {
+						emu.selectDisc(i);
+						gui_setState(GuiState::Closed);
+					} catch (const FlycastException& e) {
+						gui_error(e.what());
+					}
+				}
+			}
+		}
 		// Settings
 		if (IconButton(ICON_FA_GEAR, T("Settings"), ScaledVec2(buttonWidth, 50)).realize())
 			gui_setState(GuiState::Settings);
@@ -999,6 +1018,7 @@ static void gui_display_content()
 						{
 							try {
 								emu.insertGdrom(game.path);
+								emu.invalidateDiscIndex();
 								gui_setState(GuiState::Closed);
 							} catch (const FlycastException& e) {
 								gui_error(e.what());

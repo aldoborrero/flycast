@@ -16,6 +16,7 @@
 #include "lua/lua.h"
 #include "stdclass.h"
 #include "serialize.h"
+#include "imgread/playlist.h"
 #include "oslib/i18n.h"
 #include "input/maplelink.h"
 #include <time.h>
@@ -248,6 +249,20 @@ void dc_savestate(int index, const u8 *pngData, u32 pngSize)
 	free(data);
 	NOTICE_LOG(SAVESTATE, "Saved state to %s size %d", filename.c_str(), (int)ser.size());
 	os_notify(i18n::T("State saved"), 2000);
+
+	// Persist the active playlist disc alongside numbered-slot savestates.
+	// Own scope: keeps these non-trivial locals out of the goto-fail range above.
+	if (index >= 0 && emu.currentDisc() >= 0 && emu.discList().size() > 1)
+	{
+		std::string sidecar = filename + ".disc";
+		std::string body = encodeDiscSidecar(emu.currentDisc(),
+											 emu.discList()[emu.currentDisc()]);
+		hostfs::File *sf = hostfs::storage().openFile(sidecar.c_str(), "wb");
+		if (sf != nullptr) {
+			sf->write(body.data(), 1, body.size());
+			delete sf;
+		}
+	}
 	return;
 
 fail:
@@ -364,6 +379,28 @@ void dc_loadstate(int index)
 	} catch (const Deserializer::Exception& e) {
 		ERROR_LOG(SAVESTATE, "%s", e.what());
 		os_notify(i18n::T("Failed to load state"), 5000, e.what());
+	}
+
+	// Remount the playlist disc recorded when this numbered slot was saved,
+	// so the restored machine matches the disc that produced the state.
+	if (index >= 0)
+	{
+		std::string sidecar = hostfs::getSavestatePath(index, false) + ".disc";
+		hostfs::File *sf = hostfs::storage().openFile(sidecar.c_str(), "rb");
+		if (sf != nullptr) {
+			std::string body;
+			char buf[512];
+			size_t n;
+			while ((n = sf->read(buf, 1, sizeof(buf))) > 0)
+				body.append(buf, n);
+			delete sf;
+			auto ref = decodeDiscSidecar(body);
+			if (ref) {
+				auto target = resolveRemount(*ref, emu.discList(), emu.currentDisc());
+				if (target)
+					emu.selectDisc(*target);
+			}
+		}
 	}
 
 	free(data);

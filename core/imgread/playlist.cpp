@@ -97,8 +97,41 @@ std::vector<std::string> parseM3u(const std::string& path)
 	return discs;
 }
 
-std::string encodeDiscSidecar(int index, const std::string& path) { return ""; }
-std::optional<DiscRef> decodeDiscSidecar(const std::string& contents) { return std::nullopt; }
+std::string encodeDiscSidecar(int index, const std::string& path)
+{
+	return std::to_string(index) + "\n" + path + "\n";
+}
+
+std::optional<DiscRef> decodeDiscSidecar(const std::string& contents)
+{
+	size_t nl = contents.find('\n');
+	if (nl == std::string::npos)
+		return std::nullopt;
+	try {
+		size_t consumed = 0;
+		int index = std::stoi(contents.substr(0, nl), &consumed);
+		if (consumed == 0)
+			return std::nullopt;
+		std::string path = contents.substr(nl + 1);
+		while (!path.empty() && (path.back() == '\n' || path.back() == '\r'))
+			path.pop_back();
+		if (path.empty())
+			return std::nullopt;
+		return DiscRef{index, path};
+	} catch (...) {
+		return std::nullopt;
+	}
+}
+
 std::optional<int> resolveRemount(const DiscRef& saved,
                                   const std::vector<std::string>& discPaths,
-                                  int currentIndex) { return std::nullopt; }
+                                  int currentIndex)
+{
+	if (saved.index < 0 || saved.index >= (int)discPaths.size())
+		return std::nullopt;
+	if (discPaths[saved.index] != saved.path)
+		return std::nullopt;              // playlist changed/reordered
+	if (saved.index == currentIndex)
+		return std::nullopt;              // already mounted
+	return saved.index;
+}

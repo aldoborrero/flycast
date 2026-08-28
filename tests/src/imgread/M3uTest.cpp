@@ -53,3 +53,44 @@ TEST_F(M3uTest, MissingFileReturnsEmpty)
 {
     EXPECT_TRUE(parseM3u(FLYCAST_TEST_FILES "/test_m3u/does_not_exist.m3u").empty());
 }
+
+TEST_F(M3uTest, SidecarRoundTrip)
+{
+    std::string enc = encodeDiscSidecar(1, "/roms/shenmue/disc2.chd");
+    auto ref = decodeDiscSidecar(enc);
+    ASSERT_TRUE(ref.has_value());
+    EXPECT_EQ(1, ref->index);
+    EXPECT_EQ("/roms/shenmue/disc2.chd", ref->path);
+}
+
+TEST_F(M3uTest, DecodeRejectsEmptyOrMalformed)
+{
+    EXPECT_FALSE(decodeDiscSidecar("").has_value());
+    EXPECT_FALSE(decodeDiscSidecar("notanumber\n/x").has_value());
+}
+
+TEST_F(M3uTest, ResolveRemountReturnsIndexWhenPathMatchesAndDiffers)
+{
+    std::vector<std::string> discs { "/r/d1.chd", "/r/d2.chd" };
+    auto r = resolveRemount(DiscRef{1, "/r/d2.chd"}, discs, /*currentIndex=*/0);
+    ASSERT_TRUE(r.has_value());
+    EXPECT_EQ(1, *r);
+}
+
+TEST_F(M3uTest, ResolveRemountSkipsWhenAlreadyMounted)
+{
+    std::vector<std::string> discs { "/r/d1.chd", "/r/d2.chd" };
+    EXPECT_FALSE(resolveRemount(DiscRef{1, "/r/d2.chd"}, discs, /*currentIndex=*/1).has_value());
+}
+
+TEST_F(M3uTest, ResolveRemountSkipsWhenPathNoLongerMatches)
+{
+    std::vector<std::string> discs { "/r/d1.chd", "/r/OTHER.chd" };  // playlist changed
+    EXPECT_FALSE(resolveRemount(DiscRef{1, "/r/d2.chd"}, discs, 0).has_value());
+}
+
+TEST_F(M3uTest, ResolveRemountSkipsWhenIndexOutOfRange)
+{
+    std::vector<std::string> discs { "/r/d1.chd" };
+    EXPECT_FALSE(resolveRemount(DiscRef{5, "/r/d2.chd"}, discs, 0).has_value());
+}

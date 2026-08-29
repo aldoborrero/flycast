@@ -13,8 +13,8 @@ std::vector<std::string> parseM3u(const std::string& path);
 
 // A disc reference persisted alongside a savestate.
 struct DiscRef {
-    int index = 0;
-    std::string path;
+	int index = 0;
+	std::string path;
 };
 // Serialize/parse the mounted playlist disc for the savestate header block:
 //   [s32 index][u32 pathLen][pathLen bytes]  (little-endian, path not NUL-terminated).

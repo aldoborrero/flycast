@@ -1,5 +1,7 @@
 #include "gtest/gtest.h"
 #include "imgread/playlist.h"
+#include <fstream>
+#include <cstdio>
 
 class M3uTest : public ::testing::Test {};
 
@@ -53,6 +55,25 @@ TEST_F(M3uTest, MissingFileReturnsEmpty)
 {
     EXPECT_TRUE(parseM3u(FLYCAST_TEST_FILES "/test_m3u/does_not_exist.m3u").empty());
 }
+TEST_F(M3uTest, AcceptsAbsolutePathEntry)
+{
+    // libretro's read_m3u uses an absolute entry verbatim; parity means an
+    // absolute path must survive parsing resolved as-is, not dropped.
+    const std::string absDisc = FLYCAST_TEST_FILES "/test_m3u/disc1.chd";
+    const std::string m3uPath = FLYCAST_TEST_FILES "/test_m3u/generated_abs.m3u";
+    {
+        std::ofstream out(m3uPath, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(out.is_open());
+        out << absDisc << "\n";
+    }
+
+    std::vector<std::string> discs = parseM3u(m3uPath);
+    std::remove(m3uPath.c_str());
+
+    ASSERT_EQ(1u, discs.size());
+    EXPECT_EQ(absDisc, discs[0]);
+}
+
 
 TEST_F(M3uTest, ResolveRemountReturnsIndexWhenPathMatchesAndDiffers)
 {

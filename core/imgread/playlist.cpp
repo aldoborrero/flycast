@@ -2,7 +2,7 @@
 #include "stdclass.h"
 #include "oslib/storage.h"
 
-#include <fstream>
+#include <sstream>
 #include <algorithm>
 
 namespace {
@@ -46,16 +46,33 @@ bool isBootableExtension(const std::string& ext)
 
 std::vector<std::string> parseM3u(const std::string& path)
 {
-	std::ifstream file(path, std::ios::binary);
-	if (!file.is_open())
+	// Read the playlist through hostfs (mirrors cue_parse in cue.cpp) so it works
+	// on Android SAF / content-URI storage where a raw std::ifstream cannot open
+	// the descriptor even though the discs themselves resolve fine.
+	hostfs::File *file = hostfs::storage().openFile(path.c_str(), "rb");
+	if (file == nullptr)
 		return {};
+
+	std::string buffer;
+	try {
+		buffer.resize(hostfs::storage().getFileInfo(path).size);
+	} catch (const hostfs::StorageException&) {
+		delete file;
+		return {};
+	}
+	if (!buffer.empty())
+		buffer.resize(file->read(&buffer[0], 1, buffer.size()));
+	delete file;
+
+	std::istringstream stream(buffer);
+	stream.imbue(std::locale::classic());
 
 	const std::string basepath = hostfs::storage().getParentPath(path);
 
 	std::vector<std::string> discs;
 	std::string line;
 	bool firstLine = true;
-	while (std::getline(file, line))
+	while (std::getline(stream, line))
 	{
 		if (firstLine)
 		{
@@ -80,12 +97,27 @@ std::vector<std::string> parseM3u(const std::string& path)
 			continue;
 
 		const std::string ext = get_file_extension(entry);
+		// The standalone deliberately restricts playlist entries to bootable
+		// Dreamcast disc extensions; libretro's read_m3u applies no such filter.
+		// This is a conscious divergence, not an oversight.
 		if (ext == "m3u" || !isBootableExtension(ext))
 			continue;
-		if (escapesPlaylistDir(entry))
-			continue;
 
-		const std::string resolved = hostfs::storage().getSubPath(basepath, entry);
+		std::string resolved;
+		if (isAbsolutePath(entry))
+		{
+			// libretro's read_m3u uses an absolute entry verbatim (no relative
+			// resolution). We allow it too, for parity, still requiring the
+			// bootable extension and the existence check below. The
+			// escapesPlaylistDir "sandbox" only applies to relative entries.
+			resolved = entry;
+		}
+		else
+		{
+			if (escapesPlaylistDir(entry))
+				continue;
+			resolved = hostfs::storage().getSubPath(basepath, entry);
+		}
 		try {
 			hostfs::storage().getFileInfo(resolved);
 		} catch (const hostfs::StorageException&) {

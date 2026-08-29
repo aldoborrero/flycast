@@ -54,21 +54,6 @@ TEST_F(M3uTest, MissingFileReturnsEmpty)
     EXPECT_TRUE(parseM3u(FLYCAST_TEST_FILES "/test_m3u/does_not_exist.m3u").empty());
 }
 
-TEST_F(M3uTest, SidecarRoundTrip)
-{
-    std::string enc = encodeDiscSidecar(1, "/roms/shenmue/disc2.chd");
-    auto ref = decodeDiscSidecar(enc);
-    ASSERT_TRUE(ref.has_value());
-    EXPECT_EQ(1, ref->index);
-    EXPECT_EQ("/roms/shenmue/disc2.chd", ref->path);
-}
-
-TEST_F(M3uTest, DecodeRejectsEmptyOrMalformed)
-{
-    EXPECT_FALSE(decodeDiscSidecar("").has_value());
-    EXPECT_FALSE(decodeDiscSidecar("notanumber\n/x").has_value());
-}
-
 TEST_F(M3uTest, ResolveRemountReturnsIndexWhenPathMatchesAndDiffers)
 {
     std::vector<std::string> discs { "/r/d1.chd", "/r/d2.chd" };
@@ -95,10 +80,42 @@ TEST_F(M3uTest, ResolveRemountSkipsWhenIndexOutOfRange)
     EXPECT_FALSE(resolveRemount(DiscRef{5, "/r/d2.chd"}, discs, 0).has_value());
 }
 
-TEST_F(M3uTest, SidecarRoundTripPreservesSpacesAndNegativeIndex)
+TEST_F(M3uTest, DiscInfoRoundTrip)
 {
-    auto ref = decodeDiscSidecar(encodeDiscSidecar(-1, "/roms/My Game (Disc 2).chd"));
+    std::string enc = encodeDiscInfo(1, "/roms/Skies of Arcadia (Disc 2).chd");
+    auto ref = decodeDiscInfo(enc);
+    ASSERT_TRUE(ref.has_value());
+    EXPECT_EQ(1, ref->index);
+    EXPECT_EQ("/roms/Skies of Arcadia (Disc 2).chd", ref->path);
+}
+
+TEST_F(M3uTest, DiscInfoRoundTripEmptyPathNegativeIndex)
+{
+    auto ref = decodeDiscInfo(encodeDiscInfo(-1, ""));
     ASSERT_TRUE(ref.has_value());
     EXPECT_EQ(-1, ref->index);
-    EXPECT_EQ("/roms/My Game (Disc 2).chd", ref->path);
+    EXPECT_EQ("", ref->path);
+}
+
+TEST_F(M3uTest, DiscInfoRoundTripPreservesSpaces)
+{
+    auto ref = decodeDiscInfo(encodeDiscInfo(3, "/roms/My Game (Disc 4).chd"));
+    ASSERT_TRUE(ref.has_value());
+    EXPECT_EQ(3, ref->index);
+    EXPECT_EQ("/roms/My Game (Disc 4).chd", ref->path);
+}
+
+TEST_F(M3uTest, DecodeDiscInfoRejectsTooShortBlock)
+{
+    // Fewer than the fixed 8 header bytes (s32 index + u32 pathLen).
+    EXPECT_FALSE(decodeDiscInfo("").has_value());
+    EXPECT_FALSE(decodeDiscInfo(std::string(7, '\0')).has_value());
+}
+
+TEST_F(M3uTest, DecodeDiscInfoRejectsPathLenExceedingBuffer)
+{
+    // 8 header bytes claiming a 100-byte path, but no path bytes follow.
+    std::string enc = encodeDiscInfo(0, "/r/d.chd");
+    enc.resize(8 + 3);   // truncate the path so pathLen overruns the buffer
+    EXPECT_FALSE(decodeDiscInfo(enc).has_value());
 }

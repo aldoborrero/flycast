@@ -48,24 +48,33 @@ struct SavestateHeader
 {
 	void init()
 	{
-		memcpy(magic, MAGIC, sizeof(magic));
+		memcpy(magic, MAGIC_V2, sizeof(magic));
 		creationDate = time(nullptr);
 		version = Deserializer::Current;
 		pngSize = 0;
 	}
 
 	bool isValid() const {
-		return !memcmp(magic, MAGIC, sizeof(magic));
+		return !memcmp(magic, MAGIC, sizeof(magic))
+				|| !memcmp(magic, MAGIC_V2, sizeof(magic));
+	}
+
+	// FLYSAVE2 states carry a disc-info block between this fixed header and the
+	// png; legacy FLYSAVE1 states do not, so the reader goes straight to the png.
+	bool hasDiscInfo() const {
+		return !memcmp(magic, MAGIC_V2, sizeof(magic));
 	}
 
 	char magic[8];
 	u64 creationDate;
 	u32 version;
 	u32 pngSize;
-	// png data
+	// [disc-info block, FLYSAVE2 only] then png data
 
 	static constexpr const char *MAGIC = "FLYSAVE1";
+	static constexpr const char *MAGIC_V2 = "FLYSAVE2";
 };
+
 
 int flycast_init(int argc, char* argv[])
 {
@@ -231,8 +240,18 @@ void dc_savestate(int index, const u8 *pngData, u32 pngSize)
 	header.pngSize = pngSize;
 	if (f->write(&header, sizeof(header), 1) != 1)
 		goto fail;
+	{
+		// Disc-info block (FLYSAVE2): records the mounted playlist disc so the
+		// loader can remount it. Sits between the fixed header and the png.
+		// index = -1 when there is no active playlist, harmless on load.
+		int di = (emu.discList().size() > 1 && emu.currentDisc() >= 0) ? emu.currentDisc() : -1;
+		std::string discInfo = encodeDiscInfo(di, di >= 0 ? emu.discList()[di] : "");
+		if (f->write(discInfo.data(), 1, discInfo.size()) != discInfo.size())
+			goto fail;
+	}
 	if (pngSize > 0 && f->write(pngData, 1, pngSize) != pngSize)
 		goto fail;
+
 
 #if 0
 	// Uncompressed savestate
@@ -249,20 +268,6 @@ void dc_savestate(int index, const u8 *pngData, u32 pngSize)
 	free(data);
 	NOTICE_LOG(SAVESTATE, "Saved state to %s size %d", filename.c_str(), (int)ser.size());
 	os_notify(i18n::T("State saved"), 2000);
-
-	// Persist the active playlist disc alongside numbered-slot savestates.
-	// Own scope: keeps these non-trivial locals out of the goto-fail range above.
-	if (index >= 0 && emu.currentDisc() >= 0 && emu.discList().size() > 1)
-	{
-		std::string sidecar = filename + ".disc";
-		std::string body = encodeDiscSidecar(emu.currentDisc(),
-											 emu.discList()[emu.currentDisc()]);
-		hostfs::File *sf = hostfs::storage().openFile(sidecar.c_str(), "wb");
-		if (sf != nullptr) {
-			sf->write(body.data(), 1, body.size());
-			delete sf;
-		}
-	}
 	return;
 
 fail:
@@ -306,19 +311,43 @@ void dc_loadstate(int index)
 		return;
 	}
 	SavestateHeader header;
+	std::string discBlock;   // FLYSAVE2 disc-info block, read below when present
 	if (f->read(&header, sizeof(header), 1) == 1)
 	{
 		if (!header.isValid())
 			// seek to beginning of file if this isn't a valid header (legacy savestate)
 			f->seek(0, SEEK_SET);
 		else
+		{
+			if (header.hasDiscInfo())
+			{
+				// Two-phase read: the block self-describes its length. Read the
+				// 8 fixed bytes ([s32 index][u32 pathLen]), then pathLen path bytes.
+				char fixed[8];
+				if (f->read(fixed, 1, sizeof(fixed)) == sizeof(fixed))
+				{
+					discBlock.append(fixed, sizeof(fixed));
+					const u8 *p = (const u8 *)fixed;
+					u32 pathLen = (u32)p[4] | ((u32)p[5] << 8) | ((u32)p[6] << 16) | ((u32)p[7] << 24);
+					if (pathLen > 0)
+					{
+						std::string path(pathLen, '\0');
+						if (f->read(&path[0], 1, pathLen) == pathLen)
+							discBlock.append(path);
+						else
+							discBlock.clear();   // truncated: ignore the disc-info
+					}
+				}
+			}
 			// skip png data
 			f->seek(header.pngSize, SEEK_CUR);
+		}
 	}
 	else {
 		// probably not a valid savestate but we'll fail later
 		f->seek(0, SEEK_SET);
 	}
+
 
 	if (index == -1 && config::GGPOEnable)
 	{
@@ -381,24 +410,23 @@ void dc_loadstate(int index)
 		os_notify(i18n::T("Failed to load state"), 5000, e.what());
 	}
 
-	// Remount the playlist disc recorded when this numbered slot was saved,
-	// so the restored machine matches the disc that produced the state.
-	if (index >= 0)
+	// Remount the playlist disc recorded in the FLYSAVE2 disc-info block, so the
+	// restored machine matches the disc that produced the state.
+	if (header.hasDiscInfo())
 	{
-		std::string sidecar = filename + ".disc";   // reuse the path the loader actually opened
-		hostfs::File *sf = hostfs::storage().openFile(sidecar.c_str(), "rb");
-		if (sf != nullptr) {
-			std::string body;
-			char buf[512];   // chunk buffer; the sidecar is two short lines (index + path)
-			size_t n;
-			while ((n = sf->read(buf, 1, sizeof(buf))) > 0)
-				body.append(buf, n);
-			delete sf;
-			auto ref = decodeDiscSidecar(body);
-			if (ref) {
-				auto target = resolveRemount(*ref, emu.discList(), emu.currentDisc());
-				if (target)
+		auto ref = decodeDiscInfo(discBlock);
+		if (ref && ref->index >= 0)
+		{
+			auto target = resolveRemount(*ref, emu.discList(), emu.currentDisc());
+			if (target)
+			{
+				try {
 					emu.selectDisc(*target);
+				} catch (const FlycastException& e) {
+					// insertDisk throws when the disc is missing; keep the
+					// current disc rather than failing the whole load.
+					WARN_LOG(SAVESTATE, "Could not remount disc from savestate: %s", e.what());
+				}
 			}
 		}
 	}
@@ -447,10 +475,23 @@ void dc_getStateScreenshot(int index, std::vector<u8>& pngData)
 	SavestateHeader header;
 	if (f->read(&header, sizeof(header), 1) == 1 && header.isValid() && header.pngSize != 0)
 	{
+		if (header.hasDiscInfo())
+		{
+			// Skip the disc-info block ([s32 index][u32 pathLen][path]) that
+			// FLYSAVE2 stores between the fixed header and the png.
+			char fixed[8];
+			if (f->read(fixed, 1, sizeof(fixed)) == sizeof(fixed))
+			{
+				const u8 *p = (const u8 *)fixed;
+				u32 pathLen = (u32)p[4] | ((u32)p[5] << 8) | ((u32)p[6] << 16) | ((u32)p[7] << 24);
+				f->seek(pathLen, SEEK_CUR);
+			}
+		}
 		pngData.resize(header.pngSize);
 		if (f->read(pngData.data(), 1, pngData.size()) != pngData.size())
 			pngData.clear();
 	}
+
 	delete f;
 }
 

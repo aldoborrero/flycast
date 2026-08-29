@@ -97,30 +97,31 @@ std::vector<std::string> parseM3u(const std::string& path)
 	return discs;
 }
 
-std::string encodeDiscSidecar(int index, const std::string& path)
+std::string encodeDiscInfo(int index, const std::string& path)
 {
-	return std::to_string(index) + "\n" + path + "\n";
+	// [s32 index][u32 pathLen][pathLen bytes], little-endian.
+	std::string block;
+	s32 idx = (s32)index;
+	u32 len = (u32)path.size();
+	block.reserve(8 + path.size());
+	for (int i = 0; i < 4; i++)
+		block.push_back((char)((u32)idx >> (i * 8)));
+	for (int i = 0; i < 4; i++)
+		block.push_back((char)(len >> (i * 8)));
+	block.append(path);
+	return block;
 }
 
-std::optional<DiscRef> decodeDiscSidecar(const std::string& contents)
+std::optional<DiscRef> decodeDiscInfo(const std::string& block)
 {
-	size_t nl = contents.find('\n');
-	if (nl == std::string::npos)
+	if (block.size() < 8)
 		return std::nullopt;
-	try {
-		size_t consumed = 0;
-		int index = std::stoi(contents.substr(0, nl), &consumed);
-		if (consumed == 0)
-			return std::nullopt;
-		std::string path = contents.substr(nl + 1);
-		while (!path.empty() && (path.back() == '\n' || path.back() == '\r'))
-			path.pop_back();
-		if (path.empty())
-			return std::nullopt;
-		return DiscRef{index, path};
-	} catch (...) {
-		return std::nullopt;
-	}
+	const u8 *p = (const u8 *)block.data();
+	u32 rawIndex = (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
+	u32 len = (u32)p[4] | ((u32)p[5] << 8) | ((u32)p[6] << 16) | ((u32)p[7] << 24);
+	if (block.size() - 8 < len)
+		return std::nullopt;               // pathLen overruns the buffer
+	return DiscRef{(int)(s32)rawIndex, block.substr(8, len)};
 }
 
 std::optional<int> resolveRemount(const DiscRef& saved,

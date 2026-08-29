@@ -1147,8 +1147,16 @@ void Emulator::diskChange()
 	custom_texture.terminate();
 	if (!settings.content.path.empty())
 	{
-		hostfs::FileInfo info = hostfs::storage().getFileInfo(settings.content.path);
-		settings.content.fileName = info.name;
+		// For a multi-disc playlist, keep content.fileName stable across disc
+		// swaps so savestates and the disc sidecar share one name per game: a
+		// state saved on a later disc can then be found and its disc remounted
+		// after the playlist boots on disc 0. Without this, each swap renames
+		// the savestate to the mounted disc and load-from-boot never matches.
+		if (discPaths.empty())
+		{
+			hostfs::FileInfo info = hostfs::storage().getFileInfo(settings.content.path);
+			settings.content.fileName = info.name;
+		}
 		loadGameSpecificSettings();
 	}
 	else

@@ -1148,11 +1148,13 @@ void Emulator::diskChange()
 	if (!settings.content.path.empty())
 	{
 		// For a multi-disc playlist, keep content.fileName stable across disc
-		// swaps so savestates and the disc sidecar share one name per game: a
-		// state saved on a later disc can then be found and its disc remounted
-		// after the playlist boots on disc 0. Without this, each swap renames
-		// the savestate to the mounted disc and load-from-boot never matches.
-		if (discPaths.empty())
+		// swaps so savestates share one name per game: a state saved on a later
+		// disc can then be found and its disc remounted after the playlist boots
+		// on disc 0. A whole-library insert calls invalidateDiscIndex() (setting
+		// discIndex < 0), which is not a playlist swap, so let the name update to
+		// the freshly inserted game. Without the guard, each swap renames the
+		// savestate to the mounted disc and load-from-boot never matches.
+		if (discIndex < 0)
 		{
 			hostfs::FileInfo info = hostfs::storage().getFileInfo(settings.content.path);
 			settings.content.fileName = info.name;

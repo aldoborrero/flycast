@@ -54,6 +54,10 @@ struct SavestateHeader
 		pngSize = 0;
 	}
 
+	// Fall back to the legacy magic when there is no playlist disc to record,
+	// so ordinary states stay loadable by unmodified builds.
+	void useLegacyFormat() { memcpy(magic, MAGIC, sizeof(magic)); }
+
 	bool isValid() const {
 		return !memcmp(magic, MAGIC, sizeof(magic))
 				|| !memcmp(magic, MAGIC_V2, sizeof(magic));
@@ -238,16 +242,22 @@ void dc_savestate(int index, const u8 *pngData, u32 pngSize)
 	SavestateHeader header;
 	header.init();
 	header.pngSize = pngSize;
-	if (f->write(&header, sizeof(header), 1) != 1)
-		goto fail;
 	{
-		// Disc-info block (FLYSAVE2): records the mounted playlist disc so the
-		// loader can remount it. Sits between the fixed header and the png.
-		// index = -1 when there is no active playlist, harmless on load.
+		// Only an active multi-disc playlist needs the FLYSAVE2 disc-info block;
+		// otherwise keep the legacy FLYSAVE1 header so unmodified builds load it.
 		int di = (emu.discList().size() > 1 && emu.currentDisc() >= 0) ? emu.currentDisc() : -1;
-		std::string discInfo = encodeDiscInfo(di, di >= 0 ? emu.discList()[di] : "");
-		if (f->write(discInfo.data(), 1, discInfo.size()) != discInfo.size())
+		if (di < 0)
+			header.useLegacyFormat();
+		if (f->write(&header, sizeof(header), 1) != 1)
 			goto fail;
+		if (di >= 0)
+		{
+			// Disc-info block: records the mounted playlist disc so the loader
+			// can remount it, between the fixed header and the png.
+			std::string discInfo = encodeDiscInfo(di, emu.discList()[di]);
+			if (f->write(discInfo.data(), 1, discInfo.size()) != discInfo.size())
+				goto fail;
+		}
 	}
 	if (pngSize > 0 && f->write(pngData, 1, pngSize) != pngSize)
 		goto fail;
@@ -334,7 +344,12 @@ void dc_loadstate(int index)
 					// and throw bad_alloc/length_error out of the loader on a 32-bit or
 					// memory-constrained target. Real disc paths stay well under this.
 					if (pathLen > 64 * 1024)
-						discBlock.clear();   // corrupt: ignore the disc-info
+					{
+						// Skip the (corrupt) path bytes so every reader keeps the same
+						// png offset, then drop the unusable disc-info.
+						f->seek(pathLen, SEEK_CUR);
+						discBlock.clear();
+					}
 					else if (pathLen > 0)
 					{
 						std::string path(pathLen, '\0');

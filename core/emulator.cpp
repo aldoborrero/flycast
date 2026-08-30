@@ -634,6 +634,7 @@ void Emulator::loadGame(const char *path, LoadProgress *progress)
 					{
 						// Content load failed. Boot the BIOS
 						settings.content.path.clear();
+						discPaths.clear();
 						if (!nvmem::loadFiles())
 							throw FlycastException(i18n::Ts("This media cannot be loaded"));
 						gdr::initDrive("");
@@ -1150,11 +1151,10 @@ void Emulator::diskChange()
 		// For a multi-disc playlist, keep content.fileName stable across disc
 		// swaps so savestates share one name per game: a state saved on a later
 		// disc can then be found and its disc remounted after the playlist boots
-		// on disc 0. A whole-library insert calls invalidateDiscIndex() (setting
-		// discIndex < 0), which is not a playlist swap, so let the name update to
-		// the freshly inserted game. Without the guard, each swap renames the
-		// savestate to the mounted disc and load-from-boot never matches.
-		if (discIndex < 0)
+		// on disc 0. Freeze only while a playlist is active (discPaths non-empty);
+		// a normal game or a whole-library insert (which clears discPaths through
+		// invalidateDiscIndex) refreshes the name as usual.
+		if (discPaths.empty())
 		{
 			hostfs::FileInfo info = hostfs::storage().getFileInfo(settings.content.path);
 			settings.content.fileName = info.name;

@@ -39,7 +39,7 @@ bool escapesPlaylistDir(const std::string& entry)
 
 bool isBootableExtension(const std::string& ext)
 {
-	return ext == "chd" || ext == "gdi" || ext == "cdi" || ext == "cue" || ext == "elf";
+	return ext == "chd" || ext == "gdi" || ext == "cdi" || ext == "cue";
 }
 
 } // namespace

@@ -188,7 +188,7 @@ public:
 	void selectDisc(int i);
 	// Mark the mounted disc as "not one of the playlist discs" (e.g. after the
 	// whole-library picker inserts an arbitrary ROM).
-	void invalidateDiscIndex() { discIndex = -1; }
+	void invalidateDiscIndex() { discIndex = -1; discPaths.clear(); }
 	/**
 	 * Open the GD-ROM drive lid.
 	 */

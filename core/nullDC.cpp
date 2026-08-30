@@ -329,7 +329,13 @@ void dc_loadstate(int index)
 					discBlock.append(fixed, sizeof(fixed));
 					const u8 *p = (const u8 *)fixed;
 					u32 pathLen = (u32)p[4] | ((u32)p[5] << 8) | ((u32)p[6] << 16) | ((u32)p[7] << 24);
-					if (pathLen > 0)
+					// Reject an implausible length before allocating: a corrupt or
+					// hostile pathLen (e.g. 0xFFFFFFFF) would otherwise request gigabytes
+					// and throw bad_alloc/length_error out of the loader on a 32-bit or
+					// memory-constrained target. Real disc paths stay well under this.
+					if (pathLen > 64 * 1024)
+						discBlock.clear();   // corrupt: ignore the disc-info
+					else if (pathLen > 0)
 					{
 						std::string path(pathLen, '\0');
 						if (f->read(&path[0], 1, pathLen) == pathLen)
@@ -423,8 +429,10 @@ void dc_loadstate(int index)
 				try {
 					emu.selectDisc(*target);
 				} catch (const FlycastException& e) {
-					// insertDisk throws when the disc is missing; keep the
-					// current disc rather than failing the whole load.
+					// insertDisk throws when the disc is missing. loadDisk has
+					// already run termDrive by then, so the drive is left empty
+					// rather than on the old disc; degrade gracefully instead of
+					// failing the whole load.
 					WARN_LOG(SAVESTATE, "Could not remount disc from savestate: %s", e.what());
 				}
 			}

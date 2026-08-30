@@ -1017,8 +1017,12 @@ static void gui_display_content()
 						if (gui_state == GuiState::SelectDisk)
 						{
 							try {
-								emu.insertGdrom(game.path);
+								// Drop the playlist index before insertGdrom so the
+								// diskChange() it runs sees discIndex < 0 and refreshes
+								// content.fileName to the freshly inserted game rather
+								// than keeping the old playlist's frozen name.
 								emu.invalidateDiscIndex();
+								emu.insertGdrom(game.path);
 								gui_setState(GuiState::Closed);
 							} catch (const FlycastException& e) {
 								gui_error(e.what());

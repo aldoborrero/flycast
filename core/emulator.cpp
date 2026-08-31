@@ -1133,6 +1133,14 @@ void Emulator::selectDisc(int i)
 	discIndex = i;
 }
 
+void Emulator::remountSavedDisc(int i)
+{
+	if (i < 0 || i >= (int)discPaths.size())
+		return;
+	gdr::remountDisk(discPaths[i]);
+	discIndex = i;
+}
+
 void Emulator::openGdrom()
 {
 	if (settings.platform.isArcade())

@@ -186,6 +186,10 @@ public:
 	int currentDisc() const { return discIndex; }
 	// Swap to playlist disc i: hot-swaps the media and records the index.
 	void selectDisc(int i);
+	// Swap to a playlist disc silently for savestate restore: no diskChange
+	// (keeps the frozen savestate name) and no media-change event. The caller
+	// deserializes the drive state immediately after, onto the now-correct disc.
+	void remountSavedDisc(int i);
 	// Mark the mounted disc as "not one of the playlist discs" (e.g. after the
 	// whole-library picker inserts an arbitrary ROM).
 	void invalidateDiscIndex() { discIndex = -1; discPaths.clear(); }

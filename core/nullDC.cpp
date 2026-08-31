@@ -419,6 +419,32 @@ void dc_loadstate(int index)
 		return;
 	}
 
+	// Remount the recorded playlist disc BEFORE deserializing, so libGDR_deserialize
+	// restores the gdrom read state onto the correct disc. A silent swap (no GD_BUSY,
+	// no 1 s media-change callback, no diskChange) is used: from the game's view the
+	// disc never changed, and a normal insert would clobber the restored drive state
+	// and stall the in-flight read (black screen).
+	if (header.hasDiscInfo())
+	{
+		auto ref = decodeDiscInfo(discBlock);
+		if (ref && ref->index >= 0)
+		{
+			auto target = resolveRemount(*ref, emu.discList(), emu.currentDisc());
+			if (target)
+			{
+				try {
+					emu.remountSavedDisc(*target);
+				} catch (const FlycastException& e) {
+					// insertDisk throws when the disc is missing. loadDisk has
+					// already run termDrive by then, so the drive is left empty
+					// rather than on the old disc; degrade gracefully instead of
+					// failing the whole load.
+					WARN_LOG(SAVESTATE, "Could not remount disc from savestate: %s", e.what());
+				}
+			}
+		}
+	}
+
 	try {
 		Deserializer deser(data, total_size);
 		emu.loadstate(deser);
@@ -429,29 +455,6 @@ void dc_loadstate(int index)
 	} catch (const Deserializer::Exception& e) {
 		ERROR_LOG(SAVESTATE, "%s", e.what());
 		os_notify(i18n::T("Failed to load state"), 5000, e.what());
-	}
-
-	// Remount the playlist disc recorded in the FLYSAVE2 disc-info block, so the
-	// restored machine matches the disc that produced the state.
-	if (header.hasDiscInfo())
-	{
-		auto ref = decodeDiscInfo(discBlock);
-		if (ref && ref->index >= 0)
-		{
-			auto target = resolveRemount(*ref, emu.discList(), emu.currentDisc());
-			if (target)
-			{
-				try {
-					emu.selectDisc(*target);
-				} catch (const FlycastException& e) {
-					// insertDisk throws when the disc is missing. loadDisk has
-					// already run termDrive by then, so the drive is left empty
-					// rather than on the old disc; degrade gracefully instead of
-					// failing the whole load.
-					WARN_LOG(SAVESTATE, "Could not remount disc from savestate: %s", e.what());
-				}
-			}
-		}
 	}
 
 	free(data);

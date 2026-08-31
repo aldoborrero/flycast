@@ -66,6 +66,7 @@ namespace gdr {
 bool initDrive(const std::string& path);
 void termDrive();
 void insertDisk(const std::string& path);
+void remountDisk(const std::string& path);
 void openLid();
 bool isOpen();
 bool isLoaded();

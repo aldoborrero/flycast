@@ -9,4 +9,6 @@ target_sources(${PROJECT_NAME} PRIVATE
         ImgReader.cpp
         iso9660.h
         isofs.cpp
-        isofs.h)
+        isofs.h
+        playlist.cpp
+        playlist.h)

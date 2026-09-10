@@ -22,6 +22,7 @@
 #include "cfg/option.h"
 #include "hw/aica/aica_if.h"
 #include "imgread/common.h"
+#include "imgread/playlist.h"
 #include "hw/naomi/naomi_cart.h"
 #include "reios/reios.h"
 #include "hw/sh4/modules/mmu.h"
@@ -565,6 +566,16 @@ void Emulator::loadGame(const char *path, LoadProgress *progress)
 	try {
 		DEBUG_LOG(BOOT, "Loading game %s", path == nullptr ? "(nil)" : path);
 
+		discPaths.clear();
+		discIndex = 0;
+		if (path != nullptr && strlen(path) > 0 && get_file_extension(path) == "m3u")
+		{
+			discPaths = parseM3u(path);
+			if (discPaths.empty())
+				throw FlycastException(i18n::Ts("This media cannot be loaded"));
+			path = discPaths[0].c_str();	// boot disc 0 through the normal path
+		}
+
 		if (path != nullptr && strlen(path) > 0)
 		{
 			settings.content.path = path;
@@ -623,6 +634,7 @@ void Emulator::loadGame(const char *path, LoadProgress *progress)
 					{
 						// Content load failed. Boot the BIOS
 						settings.content.path.clear();
+						discPaths.clear();
 						if (!nvmem::loadFiles())
 							throw FlycastException(i18n::Ts("This media cannot be loaded"));
 						gdr::initDrive("");
@@ -762,6 +774,8 @@ void Emulator::unloadGame()
 		config::Settings::instance().reset();
 		config::Settings::instance().load(false);
 		settings.content.reset();
+		discPaths.clear();
+		discIndex = 0;
 		settings.platform.system = DC_PLATFORM_DREAMCAST;
 		custom_texture.terminate();
 		state = Init;
@@ -1111,6 +1125,22 @@ void Emulator::insertGdrom(const std::string& path)
 	diskChange();
 }
 
+void Emulator::selectDisc(int i)
+{
+	if (i < 0 || i >= (int)discPaths.size())
+		return;
+	insertGdrom(discPaths[i]);
+	discIndex = i;
+}
+
+void Emulator::remountSavedDisc(int i)
+{
+	if (i < 0 || i >= (int)discPaths.size())
+		return;
+	gdr::remountDisk(discPaths[i]);
+	discIndex = i;
+}
+
 void Emulator::openGdrom()
 {
 	if (settings.platform.isArcade())
@@ -1126,8 +1156,17 @@ void Emulator::diskChange()
 	custom_texture.terminate();
 	if (!settings.content.path.empty())
 	{
-		hostfs::FileInfo info = hostfs::storage().getFileInfo(settings.content.path);
-		settings.content.fileName = info.name;
+		// For a multi-disc playlist, keep content.fileName stable across disc
+		// swaps so savestates share one name per game: a state saved on a later
+		// disc can then be found and its disc remounted after the playlist boots
+		// on disc 0. Freeze only while a playlist is active (discPaths non-empty);
+		// a normal game or a whole-library insert (which clears discPaths through
+		// invalidateDiscIndex) refreshes the name as usual.
+		if (discPaths.empty())
+		{
+			hostfs::FileInfo info = hostfs::storage().getFileInfo(settings.content.path);
+			settings.content.fileName = info.name;
+		}
 		loadGameSpecificSettings();
 	}
 	else

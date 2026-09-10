@@ -23,6 +23,7 @@ target_sources(${PROJECT_NAME} PRIVATE
         src/hw/sh4/modules/TimerTest.cpp
         src/imgread/CueTest.cpp
         src/imgread/GdiTest.cpp
+        src/imgread/M3uTest.cpp
         src/input/ButtonComboTest.cpp
         src/input/GamepadInputHandlingTest.cpp
         src/input/MultiBindMappingTest.cpp

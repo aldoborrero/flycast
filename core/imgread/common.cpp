@@ -379,6 +379,19 @@ void insertDisk(const std::string& path)
 	sh4_sched_request(schedId, SH4_MAIN_CLOCK); // 1 s
 }
 
+// Swap the backing image without the media-change side effects of insertDisk
+// (no GD_BUSY, no 1 s lid-closed callback, no diskChange event). Used to restore
+// a savestate: the drive registers are deserialized right after, so the disc must
+// already be the correct one, but the drive must NOT be told the medium changed
+// or the restored in-flight read stalls.
+void remountDisk(const std::string& path)
+{
+	if (!doDiscSwap(path))
+		throw FlycastException(i18n::Ts("This media cannot be loaded"));
+	settings.content.path = path;
+	gd_setdisc();
+}
+
 }
 
 void libGDR_init()

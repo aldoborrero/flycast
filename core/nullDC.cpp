@@ -16,6 +16,7 @@
 #include "lua/lua.h"
 #include "stdclass.h"
 #include "serialize.h"
+#include "imgread/playlist.h"
 #include "oslib/i18n.h"
 #include "input/maplelink.h"
 #include <time.h>
@@ -47,24 +48,37 @@ struct SavestateHeader
 {
 	void init()
 	{
-		memcpy(magic, MAGIC, sizeof(magic));
+		memcpy(magic, MAGIC_V2, sizeof(magic));
 		creationDate = time(nullptr);
 		version = Deserializer::Current;
 		pngSize = 0;
 	}
 
+	// Fall back to the legacy magic when there is no playlist disc to record,
+	// so ordinary states stay loadable by unmodified builds.
+	void useLegacyFormat() { memcpy(magic, MAGIC, sizeof(magic)); }
+
 	bool isValid() const {
-		return !memcmp(magic, MAGIC, sizeof(magic));
+		return !memcmp(magic, MAGIC, sizeof(magic))
+				|| !memcmp(magic, MAGIC_V2, sizeof(magic));
+	}
+
+	// FLYSAVE2 states carry a disc-info block between this fixed header and the
+	// png; legacy FLYSAVE1 states do not, so the reader goes straight to the png.
+	bool hasDiscInfo() const {
+		return !memcmp(magic, MAGIC_V2, sizeof(magic));
 	}
 
 	char magic[8];
 	u64 creationDate;
 	u32 version;
 	u32 pngSize;
-	// png data
+	// [disc-info block, FLYSAVE2 only] then png data
 
 	static constexpr const char *MAGIC = "FLYSAVE1";
+	static constexpr const char *MAGIC_V2 = "FLYSAVE2";
 };
+
 
 int flycast_init(int argc, char* argv[])
 {
@@ -228,10 +242,26 @@ void dc_savestate(int index, const u8 *pngData, u32 pngSize)
 	SavestateHeader header;
 	header.init();
 	header.pngSize = pngSize;
-	if (f->write(&header, sizeof(header), 1) != 1)
-		goto fail;
+	{
+		// Only an active multi-disc playlist needs the FLYSAVE2 disc-info block;
+		// otherwise keep the legacy FLYSAVE1 header so unmodified builds load it.
+		int di = (emu.discList().size() > 1 && emu.currentDisc() >= 0) ? emu.currentDisc() : -1;
+		if (di < 0)
+			header.useLegacyFormat();
+		if (f->write(&header, sizeof(header), 1) != 1)
+			goto fail;
+		if (di >= 0)
+		{
+			// Disc-info block: records the mounted playlist disc so the loader
+			// can remount it, between the fixed header and the png.
+			std::string discInfo = encodeDiscInfo(di, emu.discList()[di]);
+			if (f->write(discInfo.data(), 1, discInfo.size()) != discInfo.size())
+				goto fail;
+		}
+	}
 	if (pngSize > 0 && f->write(pngData, 1, pngSize) != pngSize)
 		goto fail;
+
 
 #if 0
 	// Uncompressed savestate
@@ -291,19 +321,54 @@ void dc_loadstate(int index)
 		return;
 	}
 	SavestateHeader header;
+	std::string discBlock;   // FLYSAVE2 disc-info block, read below when present
 	if (f->read(&header, sizeof(header), 1) == 1)
 	{
 		if (!header.isValid())
 			// seek to beginning of file if this isn't a valid header (legacy savestate)
 			f->seek(0, SEEK_SET);
 		else
+		{
+			if (header.hasDiscInfo())
+			{
+				// Two-phase read: the block self-describes its length. Read the
+				// 8 fixed bytes ([s32 index][u32 pathLen]), then pathLen path bytes.
+				char fixed[8];
+				if (f->read(fixed, 1, sizeof(fixed)) == sizeof(fixed))
+				{
+					discBlock.append(fixed, sizeof(fixed));
+					const u8 *p = (const u8 *)fixed;
+					u32 pathLen = (u32)p[4] | ((u32)p[5] << 8) | ((u32)p[6] << 16) | ((u32)p[7] << 24);
+					// Reject an implausible length before allocating: a corrupt or
+					// hostile pathLen (e.g. 0xFFFFFFFF) would otherwise request gigabytes
+					// and throw bad_alloc/length_error out of the loader on a 32-bit or
+					// memory-constrained target. Real disc paths stay well under this.
+					if (pathLen > 64 * 1024)
+					{
+						// Skip the (corrupt) path bytes so every reader keeps the same
+						// png offset, then drop the unusable disc-info.
+						f->seek(pathLen, SEEK_CUR);
+						discBlock.clear();
+					}
+					else if (pathLen > 0)
+					{
+						std::string path(pathLen, '\0');
+						if (f->read(&path[0], 1, pathLen) == pathLen)
+							discBlock.append(path);
+						else
+							discBlock.clear();   // truncated: ignore the disc-info
+					}
+				}
+			}
 			// skip png data
 			f->seek(header.pngSize, SEEK_CUR);
+		}
 	}
 	else {
 		// probably not a valid savestate but we'll fail later
 		f->seek(0, SEEK_SET);
 	}
+
 
 	if (index == -1 && config::GGPOEnable)
 	{
@@ -352,6 +417,32 @@ void dc_loadstate(int index)
 		os_notify(i18n::T("Failed to load state"), 5000, i18n::T("I/O error"));
 		free(data);
 		return;
+	}
+
+	// Remount the recorded playlist disc BEFORE deserializing, so libGDR_deserialize
+	// restores the gdrom read state onto the correct disc. A silent swap (no GD_BUSY,
+	// no 1 s media-change callback, no diskChange) is used: from the game's view the
+	// disc never changed, and a normal insert would clobber the restored drive state
+	// and stall the in-flight read (black screen).
+	if (header.hasDiscInfo())
+	{
+		auto ref = decodeDiscInfo(discBlock);
+		if (ref && ref->index >= 0)
+		{
+			auto target = resolveRemount(*ref, emu.discList(), emu.currentDisc());
+			if (target)
+			{
+				try {
+					emu.remountSavedDisc(*target);
+				} catch (const FlycastException& e) {
+					// insertDisk throws when the disc is missing. loadDisk has
+					// already run termDrive by then, so the drive is left empty
+					// rather than on the old disc; degrade gracefully instead of
+					// failing the whole load.
+					WARN_LOG(SAVESTATE, "Could not remount disc from savestate: %s", e.what());
+				}
+			}
+		}
 	}
 
 	try {
@@ -410,10 +501,23 @@ void dc_getStateScreenshot(int index, std::vector<u8>& pngData)
 	SavestateHeader header;
 	if (f->read(&header, sizeof(header), 1) == 1 && header.isValid() && header.pngSize != 0)
 	{
+		if (header.hasDiscInfo())
+		{
+			// Skip the disc-info block ([s32 index][u32 pathLen][path]) that
+			// FLYSAVE2 stores between the fixed header and the png.
+			char fixed[8];
+			if (f->read(fixed, 1, sizeof(fixed)) == sizeof(fixed))
+			{
+				const u8 *p = (const u8 *)fixed;
+				u32 pathLen = (u32)p[4] | ((u32)p[5] << 8) | ((u32)p[6] << 16) | ((u32)p[7] << 24);
+				f->seek(pathLen, SEEK_CUR);
+			}
+		}
 		pngData.resize(header.pngSize);
 		if (f->read(pngData.data(), 1, pngData.size()) != pngData.size())
 			pngData.clear();
 	}
+
 	delete f;
 }
 

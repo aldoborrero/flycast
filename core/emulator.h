@@ -181,6 +181,18 @@ public:
 	 * Insert a new media in the GD-ROM drive.
 	 */
 	void insertGdrom(const std::string& path);
+	// Multi-disc playlist (populated when a .m3u is loaded).
+	const std::vector<std::string>& discList() const { return discPaths; }
+	int currentDisc() const { return discIndex; }
+	// Swap to playlist disc i: hot-swaps the media and records the index.
+	void selectDisc(int i);
+	// Swap to a playlist disc silently for savestate restore: no diskChange
+	// (keeps the frozen savestate name) and no media-change event. The caller
+	// deserializes the drive state immediately after, onto the now-correct disc.
+	void remountSavedDisc(int i);
+	// Mark the mounted disc as "not one of the playlist discs" (e.g. after the
+	// whole-library picker inserts an arbitrary ROM).
+	void invalidateDiscIndex() { discIndex = -1; discPaths.clear(); }
 	/**
 	 * Open the GD-ROM drive lid.
 	 */
@@ -219,6 +231,8 @@ private:
 	Sh4Executor *interpreter = nullptr;
 	Sh4Executor *recompiler = nullptr;
 	ThreadRunner runner;
+	std::vector<std::string> discPaths;
+	int discIndex = 0;
 };
 extern Emulator emu;
 
